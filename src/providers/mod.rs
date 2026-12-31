@@ -341,7 +341,7 @@ impl ProviderHub {
 
         let ranked = match user_cfg {
             Some(cfg) => {
-                if cfg.audio != AudioPref::English && cfg.audio != AudioPref::All {
+                if cfg.audio != AudioPref::All {
                     ranked.sort_by(|a, b| {
                         let sb = score_stream_for_webos_with_cap(
                             b,
@@ -360,7 +360,6 @@ impl ProviderHub {
                 }
                 match cfg.audio {
                     AudioPref::All => ranked,
-                    AudioPref::Hindi => filter_preferred_hindi_streams(ranked, true),
                     _ => filter_preferred_hindi_streams(ranked, self.config.hindi_only),
                 }
             }
