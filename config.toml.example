@@ -12,8 +12,8 @@ tail_prefetch_kb = 512
 idle_timeout_secs = 45
 stream_token_ttl_secs = 14400
 
-preferred_audio = ["hindi", "en"]
-hindi_only = true
+preferred_audio = ["hindi", "original"]
+hindi_only = false
 prewarm_top_stream = true
 sqlite_path = "./data/moviebox_addon.db"
 
