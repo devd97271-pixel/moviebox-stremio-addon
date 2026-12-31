@@ -209,7 +209,7 @@ fn test_dramachi_4khdhub_and_ssrf_guard() {
 }
 
 #[test]
-fn test_global_english_first_ranking_and_subtitle_sorting() {
+fn test_hindi_first_ranking_and_subtitle_sorting() {
     use moviebox_stremio_addon::providers::ranking::{
         classify_audio_tier, sort_subtitles_english_first, AudioTier, StremioSubtitle,
     };
@@ -247,12 +247,12 @@ fn test_global_english_first_ranking_and_subtitle_sorting() {
     let s_hindi_only = mk("MovieBox", "Hindi", true, false, 2160, "H.264");
     let s_tamil_only = mk("MovieBox", "Tamil", false, false, 2160, "H.264");
 
-    assert_eq!(classify_audio_tier(&s_en), AudioTier::English);
-    assert_eq!(classify_audio_tier(&s_dual_en), AudioTier::English);
+    assert_eq!(classify_audio_tier(&s_en), AudioTier::OtherLanguage);
+    assert_eq!(classify_audio_tier(&s_dual_en), AudioTier::Hindi);
     assert_eq!(classify_audio_tier(&s_ja), AudioTier::Original);
     assert_eq!(classify_audio_tier(&s_unknown), AudioTier::Unknown);
-    assert_eq!(classify_audio_tier(&s_hindi_only), AudioTier::BannedRegional);
-    assert_eq!(classify_audio_tier(&s_tamil_only), AudioTier::BannedRegional);
+    assert_eq!(classify_audio_tier(&s_hindi_only), AudioTier::Hindi);
+    assert_eq!(classify_audio_tier(&s_tamil_only), AudioTier::OtherLanguage);
 
     let sc_dual_en = score_stream_for_webos(&s_dual_en, &pref);
     let sc_en = score_stream_for_webos(&s_en, &pref);
@@ -260,25 +260,24 @@ fn test_global_english_first_ranking_and_subtitle_sorting() {
     let sc_unk = score_stream_for_webos(&s_unknown, &pref);
     let sc_hi = score_stream_for_webos(&s_hindi_only, &pref);
 
-    assert!(sc_dual_en > sc_en);
-    assert!(sc_en > sc_ja);
-    assert!(sc_ja > sc_unk);
-    assert!(sc_unk > sc_hi);
+    assert!(sc_dual_en > sc_hi);
+    assert!(sc_hi > sc_ja);
+    assert!(sc_ja > sc_en);
+    assert!(sc_en > sc_unk);
 
     let ranked = rank_streams(
         vec![s_hindi_only.clone(), s_unknown.clone(), s_ja.clone(), s_en.clone(), s_dual_en.clone()],
         &pref,
     );
-    assert_eq!(classify_audio_tier(&ranked[0]), AudioTier::English);
-    assert_eq!(classify_audio_tier(&ranked[1]), AudioTier::English);
+    assert_eq!(classify_audio_tier(&ranked[0]), AudioTier::Hindi);
+    assert_eq!(classify_audio_tier(&ranked[1]), AudioTier::Hindi);
     assert_eq!(classify_audio_tier(&ranked[2]), AudioTier::Original);
-    assert_eq!(classify_audio_tier(&ranked[3]), AudioTier::Unknown);
-    assert_eq!(classify_audio_tier(&ranked[4]), AudioTier::BannedRegional);
+    assert_eq!(classify_audio_tier(&ranked[3]), AudioTier::OtherLanguage);
+    assert_eq!(classify_audio_tier(&ranked[4]), AudioTier::Unknown);
 
-    // Global mode strips banned regional-only streams when English/Original exist
+    // Keep all language choices available; only their ranking changes.
     let filtered = filter_preferred_hindi_streams(ranked, false);
-    assert_eq!(filtered.len(), 4);
-    assert!(filtered.iter().all(|s| classify_audio_tier(s) != AudioTier::BannedRegional));
+    assert_eq!(filtered.len(), 5);
 
     // When only regional exists, fallback gracefully so playback still works
     assert_eq!(filter_preferred_hindi_streams(vec![s_hindi_only], false).len(), 1);
@@ -3475,4 +3474,47 @@ fn test_quality_first_flag_drops_fake_1080p() {
     let _ = std::fs::remove_file(&db_path);
 }
 
+
+
+#[test]
+fn hindi_audio_ranks_first_and_all_regional_languages_are_preserved() {
+    use moviebox_stremio_addon::providers::ranking::{
+        classify_audio_tier, filter_preferred_hindi_streams, rank_streams, AudioTier,
+    };
+    let make_stream = |lang: &str, hindi: bool, height: u32| ResolvedStream {
+        provider: "MovieBox".to_string(),
+        url: format!("https://cdn.example/{lang}.mp4"),
+        format: "MP4".to_string(),
+        codec: "H.264".to_string(),
+        audio_codec: "AAC".to_string(),
+        audio_language: lang.to_string(),
+        is_hindi: hindi,
+        is_dual_audio: false,
+        height,
+        file_size: None,
+        filename: Some(format!("Film.{lang}.{height}p.mp4")),
+        referer: None,
+        origin: None,
+        user_agent: None,
+        cookie: None,
+        resource_id: None,
+        is_dash: false,
+        is_hls: false,
+        cdn_rank: 50,
+        known_size: None,
+    };
+    let streams = vec![
+        make_stream("English", false, 2160),
+        make_stream("Original", false, 1080),
+        make_stream("Hindi", true, 720),
+        make_stream("Bengali", false, 1080),
+        make_stream("Tamil", false, 1080),
+    ];
+    let ranked = rank_streams(streams, &[]);
+    assert_eq!(classify_audio_tier(&ranked[0]), AudioTier::Hindi);
+    assert_eq!(ranked.len(), 5);
+    assert_eq!(filter_preferred_hindi_streams(ranked.clone(), true).len(), 5);
+    assert!(ranked.iter().any(|s| s.audio_language == "Bengali"));
+    assert!(ranked.iter().any(|s| s.audio_language == "Tamil"));
+}
 
