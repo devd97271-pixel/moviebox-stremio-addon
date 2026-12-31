@@ -352,12 +352,12 @@ impl AppConfig {
                 .filter(|s| !s.is_empty())
                 .collect()
         } else {
-            vec!["en".to_string(), "original".to_string()]
+            vec!["hindi".to_string(), "original".to_string()]
         };
 
         let english_audio_only = parse_env_bool("ENGLISH_AUDIO_ONLY")?
             .or(file_cfg.english_audio_only)
-            .unwrap_or(true);
+            .unwrap_or(false);
 
         let quality_first = parse_env_bool("QUALITY_FIRST")?
             .or(file_cfg.quality_first)
@@ -774,7 +774,7 @@ impl AppConfig {
             direct_link_mode: false,
             ultra_fast_mode: false,
             remote_config_url: None,
-            preferred_audio: vec!["en".to_string(), "original".to_string()],
+            preferred_audio: vec!["hindi".to_string(), "original".to_string()],
             english_audio_only: false,
             quality_first: false,
             hindi_only: false,
