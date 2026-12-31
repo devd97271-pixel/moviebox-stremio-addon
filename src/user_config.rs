@@ -12,14 +12,23 @@ pub const MAX_PROVIDER_FILTERS: usize = 24;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum AudioPref {
-    #[default]
     English,
     Original,
     Portuguese,
     Spanish,
     French,
     Italian,
+    #[default]
     Hindi,
+    Bengali,
+    Tamil,
+    Telugu,
+    Marathi,
+    Malayalam,
+    Kannada,
+    Punjabi,
+    Gujarati,
+    Urdu,
     All,
 }
 
@@ -32,6 +41,8 @@ pub enum MaxQuality {
     Fhd1080,
     #[serde(rename = "720p")]
     Hd720,
+    #[serde(rename = "480p")]
+    Sd480,
 }
 
 impl MaxQuality {
@@ -40,6 +51,7 @@ impl MaxQuality {
             MaxQuality::Uhd4k => 4320,
             MaxQuality::Fhd1080 => 1080,
             MaxQuality::Hd720 => 720,
+            MaxQuality::Sd480 => 480,
         }
     }
 }
@@ -171,13 +183,10 @@ impl UserConfig {
         };
 
         match self.audio {
-            AudioPref::English | AudioPref::All => 0,
+            AudioPref::English => if has_tok(&["english", "eng"]) { 3500 } else { 0 },
+            AudioPref::All => 0,
             AudioPref::Original => {
-                if has_tok(&["original", "japanese", "jpn", "ja", "korean", "kor", "ko", "sub"]) {
-                    400
-                } else {
-                    0
-                }
+                if has_tok(&["original", "orig", "japanese", "jpn", "korean", "kor", "sub"]) { 3500 } else { 0 }
             }
             AudioPref::Portuguese => {
                 if has_tok(&["portuguese", "ptbr", "dublado", "por", "pt"])
@@ -185,39 +194,44 @@ impl UserConfig {
                     || combined.contains("pt_br")
                     || combined.contains("brazil")
                 {
-                    1200
+                    2200
                 } else {
                     0
                 }
             }
             AudioPref::Spanish => {
                 if has_tok(&["spanish", "latino", "castellano", "esp", "spa", "es"]) {
-                    1200
+                    2200
                 } else {
                     0
                 }
             }
             AudioPref::French => {
                 if has_tok(&["french", "vf", "vff", "vostfr", "fre", "fra", "fr"]) {
-                    1200
+                    2200
                 } else {
                     0
                 }
             }
             AudioPref::Italian => {
                 if has_tok(&["italian", "ita", "it"]) {
-                    1200
+                    2200
                 } else {
                     0
                 }
             }
             AudioPref::Hindi => {
-                if stream.is_hindi || has_tok(&["hindi", "hin", "hi"]) {
-                    2400
-                } else {
-                    0
-                }
+                if stream.is_hindi || has_tok(&["hindi", "hin", "hi"]) { 3000 } else { 0 }
             }
+            AudioPref::Bengali => if has_tok(&["bengali", "bangla", "ben"]) { 1800 } else { 0 },
+            AudioPref::Tamil => if has_tok(&["tamil", "tam"]) { 1800 } else { 0 },
+            AudioPref::Telugu => if has_tok(&["telugu", "tel"]) { 1800 } else { 0 },
+            AudioPref::Marathi => if has_tok(&["marathi", "mar"]) { 1800 } else { 0 },
+            AudioPref::Malayalam => if has_tok(&["malayalam", "mal"]) { 1800 } else { 0 },
+            AudioPref::Kannada => if has_tok(&["kannada", "kan"]) { 1800 } else { 0 },
+            AudioPref::Punjabi => if has_tok(&["punjabi", "panjabi"]) { 1800 } else { 0 },
+            AudioPref::Gujarati => if has_tok(&["gujarati", "guj"]) { 1800 } else { 0 },
+            AudioPref::Urdu => if has_tok(&["urdu", "urd"]) { 1800 } else { 0 },
         }
     }
 }
