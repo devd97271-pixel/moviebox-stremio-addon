@@ -206,50 +206,36 @@ pub const DEFAULT_MAX_FILE_SIZE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioTier {
-    English,
+    Hindi,
     Original,
+    OtherLanguage,
     Unknown,
-    BannedRegional,
 }
 
-/// Classify a stream into the global "English-First, Original-Second" audio matrix:
-/// - Tier 1 (English / Dual-Audio English confirmed): +1000
-/// - Tier 2 (Original: Japanese, Spanish, French, Korean, or Original): +800
-/// - Tier 3 (Unknown / no metadata): +500
-/// - Banned regional-only (Hindi, Tamil, Telugu without English): -1000
+/// Classify only from supplied audio metadata and clear filename markers.
+/// Hindi is first; explicitly Original/Sub tracks are the fallback; all other
+/// known languages (including English and Indian regional dubs) remain available.
 pub fn classify_audio_tier(stream: &ResolvedStream) -> AudioTier {
-    let lang_lower = stream.audio_language.to_ascii_lowercase();
-    let fname_lower = stream
-        .filename
-        .as_deref()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let combined = format!("{lang_lower} {fname_lower}");
+    let lang = stream.audio_language.to_ascii_lowercase();
+    let file = stream.filename.as_deref().unwrap_or("").to_ascii_lowercase();
+    let combined = format!("{lang} {file}");
+    let has = |tokens: &[&str]| combined
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|t| !t.is_empty() && tokens.contains(&t));
 
-    let has_token = |tokens: &[&str]| -> bool {
-        combined
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|t| !t.is_empty() && tokens.contains(&t))
-    };
-
-    let is_english_confirmed = has_token(&["english", "eng", "en"])
-        || combined.contains("eng dub")
-        || combined.contains("english dub");
-    let is_banned_regional = stream.is_hindi
-        || has_token(&["hindi", "hin", "hi", "tamil", "tam", "telugu", "tel"]);
-    let is_original = has_token(&[
-        "japanese", "jpn", "ja", "spanish", "spa", "es", "french", "fre", "fr", "korean", "kor",
-        "ko", "original", "sub",
-    ]);
-
-    if is_english_confirmed {
-        // Tier 1: English or Dual/Multi-Audio with confirmed English track.
-        AudioTier::English
-    } else if is_banned_regional {
-        // Pure regional-only track (no confirmed English).
-        AudioTier::BannedRegional
-    } else if is_original {
+    if stream.is_hindi || has(&["hindi", "hin", "bollywood", "hnd"]) {
+        AudioTier::Hindi
+    } else if has(&["original", "orig", "japanese", "jpn", "korean", "kor", "subbed", "sub"])
+        || combined.contains("original audio")
+    {
         AudioTier::Original
+    } else if (!lang.trim().is_empty() && !matches!(lang.trim(), "unknown" | "n/a" | "na" | "multi")) || has(&[
+        "english", "eng", "tamil", "tam", "telugu", "tel", "bengali", "ben",
+        "bangla", "marathi", "mar", "malayalam", "mal", "kannada", "kan",
+        "punjabi", "panjabi", "gujarati", "guj", "urdu", "arabic", "spanish",
+        "french", "german", "italian", "portuguese", "russian", "chinese",
+    ]) {
+        AudioTier::OtherLanguage
     } else {
         AudioTier::Unknown
     }
@@ -265,9 +251,9 @@ pub fn is_stream_web_ready(stream: &ResolvedStream) -> bool {
         && acodec_upper.contains("AAC")
 }
 
-/// True when a stream is a fast Tier-1 1080p+ English HLS/MP4 hit suitable for early-exit return.
+/// True when a stream is a fast Tier-1 1080p+ Hindi HLS/MP4 hit suitable for early-exit return.
 pub fn is_fast_english_1080p_hit(stream: &ResolvedStream) -> bool {
-    if classify_audio_tier(stream) != AudioTier::English || stream.height < 1080 {
+    if classify_audio_tier(stream) != AudioTier::Hindi || stream.height < 1080 {
         return false;
     }
     let fmt = stream.format.to_ascii_uppercase();
@@ -275,10 +261,10 @@ pub fn is_fast_english_1080p_hit(stream: &ResolvedStream) -> bool {
 }
 
 /// True when a stream qualifies to arm the 800ms soft-grace timer:
-/// 1080p+ English (Tier 1) or Original (Tier 2) HLS/MP4 stream.
+/// 1080p+ Hindi (Tier 1) or Original (Tier 2) HLS/MP4 stream.
 pub fn is_soft_grace_hit(stream: &ResolvedStream) -> bool {
     let tier = classify_audio_tier(stream);
-    if !matches!(tier, AudioTier::English | AudioTier::Original) || stream.height < 1080 {
+    if !matches!(tier, AudioTier::Hindi | AudioTier::Original) || stream.height < 1080 {
         return false;
     }
     let fmt = stream.format.to_ascii_uppercase();
@@ -313,10 +299,10 @@ pub fn score_stream_for_webos_with_cap(
 ) -> i32 {
     let tier = classify_audio_tier(stream);
     let mut score: i32 = match tier {
-        AudioTier::English => 1000,
-        AudioTier::Original => 800,
+        AudioTier::Hindi => 5000,
+        AudioTier::Original => 3500,
+        AudioTier::OtherLanguage => 2000,
         AudioTier::Unknown => 500,
-        AudioTier::BannedRegional => -1000,
     };
 
     // Aniwatch-API receives +1000 base tier priority across both English Dub and Sub anime streams.
@@ -325,8 +311,8 @@ pub fn score_stream_for_webos_with_cap(
     }
 
     // Dual-audio with confirmed English gets a slight tie-break over single-track English.
-    if tier == AudioTier::English && stream.is_dual_audio {
-        score += 15;
+    if tier == AudioTier::Hindi && stream.is_dual_audio {
+        score += 50;
     }
 
     // Hardware codec & container compatibility
@@ -581,16 +567,12 @@ pub fn rank_streams_with_cap(
     max_file_size_bytes: Option<u64>,
 ) -> Vec<ResolvedStream> {
     streams.sort_by(|a, b| {
-        let a_banned = classify_audio_tier(a) == AudioTier::BannedRegional;
-        let b_banned = classify_audio_tier(b) == AudioTier::BannedRegional;
-        let sb = score_stream_for_webos_with_cap(b, preferred_audio, max_file_size_bytes) as i64
+            let sb = score_stream_for_webos_with_cap(b, preferred_audio, max_file_size_bytes) as i64
             + quality_score_bonus(b);
         let sa = score_stream_for_webos_with_cap(a, preferred_audio, max_file_size_bytes) as i64
             + quality_score_bonus(a);
-        a_banned
-            .cmp(&b_banned)
+        sb.cmp(&sa)
             .then_with(|| b.height.cmp(&a.height))
-            .then_with(|| sb.cmp(&sa))
             .then_with(|| b.cdn_rank.cmp(&a.cdn_rank))
     });
     streams
@@ -606,37 +588,14 @@ pub fn is_english_subtitle(lang: &str) -> bool {
         || l.contains("english")
 }
 
-/// Filter out banned regional-only streams when global English/Original/Unknown streams exist.
-/// When `hindi_only` is explicitly false (global default), regional-only tracks stay out unless
-/// nothing else is available; when `hindi_only` is explicitly true, keep Hindi if present.
+/// Preserve every discovered language stream; ranking determines preferred playback order.
 pub fn filter_preferred_hindi_streams(
     streams: Vec<ResolvedStream>,
-    hindi_only: bool,
+    _hindi_only: bool,
 ) -> Vec<ResolvedStream> {
-    if hindi_only {
-        let has_hindi = streams.iter().any(|s| {
-            s.is_hindi || s.audio_language.to_ascii_lowercase().contains("hindi")
-        });
-        if !has_hindi {
-            return streams;
-        }
-        return streams
-            .into_iter()
-            .filter(|s| s.is_hindi || s.audio_language.to_ascii_lowercase().contains("hindi"))
-            .collect();
-    }
-
-    let has_global = streams
-        .iter()
-        .any(|s| classify_audio_tier(s) != AudioTier::BannedRegional);
-    if has_global {
-        streams
-            .into_iter()
-            .filter(|s| classify_audio_tier(s) != AudioTier::BannedRegional)
-            .collect()
-    } else {
-        streams
-    }
+    // Keep every discovered audio option. Hindi-first ranking and fallback ordering
+    // are handled by classify_audio_tier/rank_streams_with_cap.
+    streams
 }
 
 /// Sort subtitles globally so English tracks always lead the Stremio subtitle array.
@@ -767,7 +726,8 @@ pub fn synthesize_release_filename(
 
     let res = match stream.height {
         2160.. => "2160p",
-        1080..=2159 => "1080p",
+        1440..=2159 => "1440p",
+        1080..=1439 => "1080p",
         720..=1079 => "720p",
         h if h > 0 => "480p",
         _ => "1080p",
@@ -800,12 +760,12 @@ pub fn synthesize_release_filename(
     parts.push(audio_tok.to_string());
 
     match classify_audio_tier(stream) {
-        AudioTier::English if stream.is_dual_audio => {
+        AudioTier::Hindi if stream.is_dual_audio => {
             parts.push("Dual.Audio".to_string());
-            parts.push("English".to_string());
+            parts.push("Hindi".to_string());
         }
-        AudioTier::English => parts.push("English".to_string()),
-        AudioTier::Original | AudioTier::BannedRegional => {
+        AudioTier::Hindi => parts.push("Hindi".to_string()),
+        AudioTier::Original | AudioTier::OtherLanguage => {
             let lang_clean: String = stream
                 .audio_language
                 .split(|c: char| !c.is_alphanumeric())
@@ -840,15 +800,16 @@ fn format_stremio_stream_inner(
 ) -> StremioStream {
     let res_badge = match stream.height {
         2160.. => "4K 2160p",
-        1080..=2159 => "1080p",
+        1440..=2159 => "1440p",
+        1080..=1439 => "1080p",
         720..=1079 => "720p",
         h if h > 0 => "480p",
         _ => "HD",
     };
 
     let audio_badge = match classify_audio_tier(stream) {
-        AudioTier::English if stream.is_dual_audio => "English • Dual-Audio",
-        AudioTier::English => "English",
+        AudioTier::Hindi if stream.is_dual_audio => "Hindi • Dual-Audio",
+        AudioTier::Hindi => "Hindi",
         AudioTier::Original => {
             if stream.audio_language.is_empty() {
                 "Original"
@@ -857,7 +818,7 @@ fn format_stremio_stream_inner(
             }
         }
         AudioTier::Unknown => "Multi / Unknown",
-        AudioTier::BannedRegional => stream.audio_language.as_str(),
+        AudioTier::OtherLanguage => stream.audio_language.as_str(),
     };
 
     let speed_icon = if cache_hit { "⚡" } else { "▶" };
