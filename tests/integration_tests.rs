@@ -491,7 +491,8 @@ async fn test_stremio_manifest_auth_caching_prewarm_and_cors() {
     assert_eq!(man_json["types"], serde_json::json!(["movie", "series"]));
     assert_eq!(man_json["idPrefixes"], serde_json::json!(["tt"]));
 
-    // 3. Stream lookup resolves Original (720p) over banned regional-only Hindi and emits signed /play/{token} URLs
+    // 3. Stream lookup preserves both confirmed audio choices and ranks Hindi first.
+    // The prior single-stream expectation incorrectly discarded the regional Hindi dub.
     let r_stream = router
         .clone()
         .oneshot(
@@ -510,8 +511,9 @@ async fn test_stremio_manifest_auth_caching_prewarm_and_cors() {
     let stream_bytes = r_stream.into_body().collect().await.unwrap().to_bytes();
     let stream_json: Value = serde_json::from_slice(&stream_bytes).unwrap();
     let streams = stream_json["streams"].as_array().unwrap();
-    assert_eq!(streams.len(), 1);
-    assert!(streams[0]["name"].as_str().unwrap().contains("Original"));
+    assert_eq!(streams.len(), 2);
+    assert!(streams[0]["name"].as_str().unwrap().contains("Hindi"));
+    assert!(streams[1]["name"].as_str().unwrap().contains("Original"));
     assert!(streams[0]["description"].is_string());
     assert!(!streams[0].as_object().unwrap().contains_key("title"));
     assert!(streams[0]["url"].as_str().unwrap().contains("/play/"));
@@ -520,7 +522,7 @@ async fn test_stremio_manifest_auth_caching_prewarm_and_cors() {
         streams[0]["behaviorHints"]["bingeGroup"],
         "moviebox-addon|series|tt9999999|1|1"
     );
-    assert_eq!(streams[0]["behaviorHints"]["videoSize"], 800_000_000u64);
+    assert_eq!(streams[0]["behaviorHints"]["videoSize"], 1_500_000_000u64);
 
     // 4. Subtitles endpoint returns signed /sub/{token}
     let r_sub = router
@@ -561,8 +563,9 @@ async fn test_stremio_manifest_auth_caching_prewarm_and_cors() {
     assert_eq!(r_cached_e2.status(), StatusCode::OK);
     let e2_body = r_cached_e2.into_body().collect().await.unwrap().to_bytes();
     let e2_json: Value = serde_json::from_slice(&e2_body).unwrap();
-    assert_eq!(e2_json["streams"].as_array().unwrap().len(), 1);
+    assert_eq!(e2_json["streams"].as_array().unwrap().len(), 2);
     assert!(e2_json["streams"][0]["name"].as_str().unwrap().contains("⚡"));
+    assert!(e2_json["streams"][0]["name"].as_str().unwrap().contains("Hindi"));
     assert_eq!(
         cinemeta_hits.load(Ordering::SeqCst) + mb_hits.load(Ordering::SeqCst),
         hits_before
