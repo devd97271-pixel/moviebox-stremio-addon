@@ -251,9 +251,20 @@ pub fn is_stream_web_ready(stream: &ResolvedStream) -> bool {
         && acodec_upper.contains("AAC")
 }
 
-/// True when a stream is a fast Tier-1 1080p+ Hindi HLS/MP4 hit suitable for early-exit return.
+/// True when a stream is an explicitly identified 1080p+ English HLS/MP4 hit
+/// suitable for the English fast-path early exit.
 pub fn is_fast_english_1080p_hit(stream: &ResolvedStream) -> bool {
-    if classify_audio_tier(stream) != AudioTier::Hindi || stream.height < 1080 {
+    let explicit_english = [
+        stream.audio_language.as_str(),
+        stream.filename.as_deref().unwrap_or(""),
+    ]
+    .iter()
+    .any(|field| {
+        field
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|token| matches!(token.to_ascii_lowercase().as_str(), "english" | "eng"))
+    });
+    if !explicit_english || stream.height < 1080 {
         return false;
     }
     let fmt = stream.format.to_ascii_uppercase();
@@ -288,6 +299,15 @@ pub fn build_binge_group(
     }
 }
 
+fn is_explicit_english_audio(stream: &ResolvedStream) -> bool {
+    let fields = [stream.audio_language.as_str(), stream.filename.as_deref().unwrap_or("")];
+    fields.iter().any(|field| {
+        field
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|token| matches!(token.to_ascii_lowercase().as_str(), "english" | "eng"))
+    })
+}
+
 pub fn score_stream_for_webos(stream: &ResolvedStream, preferred_audio: &[String]) -> i32 {
     score_stream_for_webos_with_cap(stream, preferred_audio, Some(DEFAULT_MAX_FILE_SIZE_BYTES))
 }
@@ -305,9 +325,13 @@ pub fn score_stream_for_webos_with_cap(
         AudioTier::Unknown => 500,
     };
 
-    // Aniwatch-API receives +1000 base tier priority across both English Dub and Sub anime streams.
-    if stream.provider == "Aniwatch" && tier == AudioTier::Original {
-        score += 200;
+    // Prefer a confirmed English dub over an original-language subtitle-source stream
+    // from Aniwatch. Hindi remains the global highest-priority audio tier.
+    if stream.provider == "Aniwatch"
+        && is_explicit_english_audio(stream)
+        && tier == AudioTier::OtherLanguage
+    {
+        score += 2_000;
     }
 
     // Dual-audio with confirmed English gets a slight tie-break over single-track English.
@@ -344,7 +368,7 @@ pub fn score_stream_for_webos_with_cap(
         score += 12;
     }
 
-    // Resolution & smart max file-size cap (4K > 1440p > 1080p > 720p > SD, matching Nuvio plugin)
+    // Resolution is a small tie-break; selected/confirmed language remains primary.
     score += match stream.height {
         2160.. => 120,
         1440..=2159 => 108,
@@ -567,7 +591,21 @@ pub fn rank_streams_with_cap(
     max_file_size_bytes: Option<u64>,
 ) -> Vec<ResolvedStream> {
     streams.sort_by(|a, b| {
-            let sb = score_stream_for_webos_with_cap(b, preferred_audio, max_file_size_bytes) as i64
+        // If a provider omits audio-language metadata, a verified 1080p+ result
+        // should beat a known 720p result. Do not apply this exception at equal
+        // resolutions, where a confirmed language should retain priority.
+        let a_unknown_hd = classify_audio_tier(a) == AudioTier::Unknown && a.height >= 1080;
+        let b_unknown_hd = classify_audio_tier(b) == AudioTier::Unknown && b.height >= 1080;
+        let a_known_sd = classify_audio_tier(a) == AudioTier::OtherLanguage && a.height > 0 && a.height <= 720;
+        let b_known_sd = classify_audio_tier(b) == AudioTier::OtherLanguage && b.height > 0 && b.height <= 720;
+        if a_unknown_hd && b_known_sd {
+            return std::cmp::Ordering::Less;
+        }
+        if b_unknown_hd && a_known_sd {
+            return std::cmp::Ordering::Greater;
+        }
+
+        let sb = score_stream_for_webos_with_cap(b, preferred_audio, max_file_size_bytes) as i64
             + quality_score_bonus(b);
         let sa = score_stream_for_webos_with_cap(a, preferred_audio, max_file_size_bytes) as i64
             + quality_score_bonus(a);
@@ -742,6 +780,8 @@ pub fn synthesize_release_filename(
         "x265"
     } else if vcodec_upper.contains("AV1") {
         "AV1"
+    } else if vcodec_upper.contains("H.264") || vcodec_upper.contains("AVC") || vcodec_upper.contains("X264") {
+        "x264"
     } else {
         ""
     };
@@ -758,6 +798,8 @@ pub fn synthesize_release_filename(
         "TrueHD"
     } else if acodec_upper.contains("DTS") {
         "DTS"
+    } else if acodec_upper.contains("AAC") {
+        "AAC"
     } else {
         ""
     };
@@ -790,11 +832,10 @@ pub fn synthesize_release_filename(
         parts.push("Dolby.Vision".to_string());
     }
 
+    if stream.is_dual_audio {
+        parts.push("Dual.Audio".to_string());
+    }
     match classify_audio_tier(stream) {
-        AudioTier::Hindi if stream.is_dual_audio => {
-            parts.push("Dual.Audio".to_string());
-            parts.push("Hindi".to_string());
-        }
         AudioTier::Hindi => parts.push("Hindi".to_string()),
         AudioTier::Original | AudioTier::OtherLanguage => {
             let lang_clean: String = stream
@@ -835,7 +876,7 @@ fn format_stremio_stream_inner(
         1080..=1439 => "1080p",
         720..=1079 => "720p",
         h if h > 0 => "480p",
-        _ => "HD",
+        _ => "Resolution Unknown",
     };
 
     let audio_badge = match classify_audio_tier(stream) {
