@@ -3518,3 +3518,41 @@ fn hindi_audio_ranks_first_and_all_regional_languages_are_preserved() {
     assert!(ranked.iter().any(|s| s.audio_language == "Tamil"));
 }
 
+
+
+#[test]
+fn test_stream_labels_include_verified_quality_language_hdr_audio_and_provider() {
+    use moviebox_stremio_addon::providers::ranking::format_stremio_stream;
+
+    let stream = ResolvedStream {
+        provider: "MovieBox".to_string(),
+        url: "https://cdn.example.com/movie.2160p.HDR10+.Hindi.DDP5.1.Atmos.mkv".to_string(),
+        format: "MKV".to_string(),
+        codec: "HEVC".to_string(),
+        audio_codec: "E-AC-3 5.1 Atmos".to_string(),
+        audio_language: "Hindi".to_string(),
+        is_hindi: true,
+        is_dual_audio: false,
+        height: 2160,
+        file_size: Some(2_000_000_000),
+        filename: Some("movie.2160p.HDR10+.Hindi.mkv".to_string()),
+        referer: None,
+        origin: None,
+        user_agent: None,
+        cookie: None,
+        resource_id: None,
+        is_dash: false,
+        is_hls: false,
+        cdn_rank: 90,
+        known_size: None,
+    };
+
+    let formatted = format_stremio_stream(&stream, stream.url.clone(), false);
+    assert!(formatted.name.contains("MB"));
+    assert!(formatted.name.contains("2160p"));
+    assert!(formatted.name.contains("HDR10+"));
+    assert!(formatted.name.contains("Hindi"));
+    assert!(formatted.name.contains("5.1"));
+    assert!(formatted.name.contains("Atmos"));
+    assert!(formatted.description.contains("E-AC-3 5.1 Atmos"));
+}
