@@ -730,9 +730,11 @@ pub fn synthesize_release_filename(
         1080..=1439 => "1080p",
         720..=1079 => "720p",
         h if h > 0 => "480p",
-        _ => "1080p",
+        _ => "",
     };
-    parts.push(res.to_string());
+    if !res.is_empty() {
+        parts.push(res.to_string());
+    }
     parts.push("WEB-DL".to_string());
 
     let vcodec_upper = stream.codec.to_ascii_uppercase();
@@ -741,9 +743,11 @@ pub fn synthesize_release_filename(
     } else if vcodec_upper.contains("AV1") {
         "AV1"
     } else {
-        "x264"
+        ""
     };
-    parts.push(codec_tok.to_string());
+    if !codec_tok.is_empty() {
+        parts.push(codec_tok.to_string());
+    }
 
     let acodec_upper = stream.audio_codec.to_ascii_uppercase();
     let audio_tok = if acodec_upper.contains("EAC3") {
@@ -755,9 +759,36 @@ pub fn synthesize_release_filename(
     } else if acodec_upper.contains("DTS") {
         "DTS"
     } else {
-        "AAC"
+        ""
     };
-    parts.push(audio_tok.to_string());
+    if !audio_tok.is_empty() {
+        parts.push(audio_tok.to_string());
+    }
+
+    // Preserve HDR/Dolby Vision and channel-layout evidence from actual codec or filename metadata.
+    let technical_meta = format!(
+        "{} {}",
+        stream.filename.as_deref().unwrap_or(""),
+        stream.codec
+    ).to_ascii_uppercase();
+    let has_dv_token = technical_meta
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| token == "DV" || token == "DOVI");
+    for (tokens, label) in [
+        (&["DOLBY VISION", "DOVI"][..], "Dolby.Vision"),
+        (&["HDR10+", "HDR10PLUS"][..], "HDR10+"),
+        (&["HDR10"][..], "HDR10"),
+        (&["HLG"][..], "HLG"),
+        (&["HDR"][..], "HDR"),
+    ] {
+        if tokens.iter().any(|token| technical_meta.contains(token)) {
+            parts.push(label.to_string());
+            break;
+        }
+    }
+    if has_dv_token && !parts.iter().any(|part| part == "Dolby.Vision") {
+        parts.push("Dolby.Vision".to_string());
+    }
 
     match classify_audio_tier(stream) {
         AudioTier::Hindi if stream.is_dual_audio => {
@@ -821,6 +852,12 @@ fn format_stremio_stream_inner(
         AudioTier::OtherLanguage => stream.audio_language.as_str(),
     };
 
+    let audio_badge = if stream.is_dual_audio && !audio_badge.contains("Dual-Audio") {
+        format!("{audio_badge} • Dual-Audio")
+    } else {
+        audio_badge.to_string()
+    };
+
     let speed_icon = if cache_hit { "⚡" } else { "▶" };
     let short_prov = match stream.provider.as_str() {
         "MovieBox" => "MB",
@@ -845,8 +882,37 @@ fn format_stremio_stream_inner(
         other => other,
     };
 
+    let technical = format!("{} {}", stream.filename.as_deref().unwrap_or(""), stream.codec)
+        .to_ascii_uppercase();
+    let has_dv_token = technical
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| token == "DV" || token == "DOVI");
+    let hdr_badge = if technical.contains("DOLBY VISION") || has_dv_token {
+        " • Dolby Vision"
+    } else if technical.contains("HDR10+") || technical.contains("HDR10PLUS") {
+        " • HDR10+"
+    } else if technical.contains("HDR10") {
+        " • HDR10"
+    } else if technical.contains("HLG") {
+        " • HLG"
+    } else if technical.contains("HDR") {
+        " • HDR"
+    } else {
+        ""
+    };
+    let channels = stream.audio_codec.to_ascii_uppercase();
+    let channel_badge = if channels.contains("7.1") {
+        " • 7.1"
+    } else if channels.contains("5.1") {
+        " • 5.1"
+    } else if channels.contains("2.0") || channels.contains("STEREO") {
+        " • Stereo"
+    } else {
+        ""
+    };
+    let atmos_badge = if channels.contains("ATMOS") { " • Atmos" } else { "" };
     let name = format!(
-        "{speed_icon} {short_prov} • {res_badge}\n{} • {audio_badge}",
+        "{speed_icon} {short_prov} • {res_badge}{hdr_badge}\n{} • {audio_badge}{channel_badge}{atmos_badge}",
         stream.codec
     );
 
